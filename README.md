@@ -8,8 +8,6 @@ Multi-person SMPL mesh reconstruction from uncalibrated multi-view RGB images.
 
 [\[Project\]](https://cic.tju.edu.cn/faculty/likun/projects/FMMR/index.html) [\[Paper\]](https://doi.org/10.1007/s11263-026-03000-0)
 
-<!-- Add project page and checkpoint download URL before publication. -->
-
 ![FMMR pipeline](assets/Pipeline.png)
 
 ## Installation
@@ -19,25 +17,29 @@ Requires an NVIDIA GPU with CUDA and bfloat16 support. Run from the repository r
 ```bash
 conda create -n fmmr python=3.10
 conda activate fmmr
-pip install -r requirements.txt
-export PYTHONPATH="$PWD/third_party/dinov3:$PYTHONPATH"
 ```
 
-On Windows PowerShell, replace the last command with:
+Install [PyTorch and torchvision](https://pytorch.org/get-started/locally/) for your system. For example, with CUDA 12.1:
 
-```powershell
-$env:PYTHONPATH = "$(Get-Location)/third_party/dinov3;$env:PYTHONPATH"
+```bash
+pip install torch==2.1.0 torchvision==0.16.0 --index-url https://download.pytorch.org/whl/cu121
+```
+
+Then install the remaining dependencies:
+
+```bash
+pip install -r requirements.txt
 ```
 
 ## Getting Started
 
 ### 1. Prepare model files
 
-Obtain the body models from the [SMPL website](https://smpl.is.tue.mpg.de/) under its applicable terms. Prepare the following files:
+Download [fmmr.pth](https://drive.google.com/file/d/1S_VFYsFsVTWwSqIlZSdyACNqYk3GnyOX/view?usp=sharing) from Google Drive and save it as `ckpt/fmmr.pth`. Download the [DINOv3 ViT-S/16 weights](https://github.com/facebookresearch/dinov3#pretrained-models) and [ROMP.pkl](https://github.com/Arthur151/ROMP/releases/download/V2.0/ROMP.pkl).
 
 ```text
 ckpt/
-├── fmmr_pipeline.pth
+├── fmmr.pth
 ├── dinov3/
 │   └── dinov3_vits16_pretrain_lvd1689m-08c60483.pth
 ├── romp/
@@ -45,37 +47,46 @@ ckpt/
 │   └── SMPL_NEUTRAL.pth
 └── smpl/
     └── models/
-        ├── SMPL_NEUTRAL.pkl
-        ├── SMPL_MALE.pkl
-        └── SMPL_FEMALE.pkl
+        └── SMPL_NEUTRAL.pkl
 ```
 
-Obtain the FMMR checkpoint from the maintainers and the DINOv3 / ROMP weights from their respective projects.
+Obtain `SMPL_NEUTRAL.pkl` from [SMPL](https://smpl.is.tue.mpg.de/) and follow the [ROMP instructions](https://pypi.org/project/simple-romp/1.1.4/) to generate `SMPL_NEUTRAL.pth`. Keep both files as shown above.
 
 ### 2. Prepare multi-view images
 
-Place images of the same scene at the same time directly inside one directory:
+Place synchronized RGB images from two or more cameras in one directory. Camera calibration is not required.
+
+For example, select the same frame from six exocentric cameras in the [EgoHumans](https://github.com/rawalkhirodkar/egohumans) dataset.
 
 ```text
 input/0000/
 ├── cam01.jpg
 ├── cam02.jpg
-└── cam03.jpg
+├── cam03.jpg
+├── cam04.jpg
+├── cam05.jpg
+└── cam06.jpg
 ```
 
-Use at least two views of the same scene; up to six views are selected by default.
+FMMR processes all input views and automatically estimates the number of people.
 
 ### 3. Run inference
 
 ```bash
-python test.py --inputs ./input/0000 --output-dir ./output/0000 --device cuda:0
+python test.py \
+    --inputs input/0000 \
+    --outputs output/0000 \
+    --checkpoint ckpt/fmmr.pth \
+    --device cuda:0
 ```
 
-Other options use the defaults in `test.py`.
+These are the default settings. You can also run `python test.py`. If the output directory already exists, FMMR creates a numbered directory for the new run.
 
 ## Visualization
 
 ### Reconstructed scene
+
+Inference saves a rendered overhead view of the scene and SMPL meshes as `scene.png` in the output directory.
 
 ![Background scene and reconstructed SMPL bodies](assets/demo_scene_group02.png)
 

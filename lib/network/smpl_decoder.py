@@ -8,7 +8,12 @@ from typing import Dict, List, Tuple
 import smplx
 import torch
 import torch.nn as nn
-from pytorch3d.transforms import matrix_to_axis_angle, rotation_6d_to_matrix
+from pytorch3d.transforms import (
+    matrix_to_quaternion,
+    quaternion_to_axis_angle,
+    rotation_6d_to_matrix,
+    standardize_quaternion,
+)
 from torch import Tensor
 
 @dataclass
@@ -387,7 +392,9 @@ class VariablePointSMPLDecoder(nn.Module):
             # ==================================================
             pose_6d = self.pose_head(joint_token)
             rotation = rotation_6d_to_matrix(pose_6d)
-            pose = matrix_to_axis_angle(rotation)
+            # Keep the same axis-angle convention across PyTorch3D versions.
+            quaternion = standardize_quaternion(matrix_to_quaternion(rotation))
+            pose = quaternion_to_axis_angle(quaternion)
 
             # ==================================================
             # 6. Shape

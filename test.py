@@ -18,7 +18,7 @@ def parse_args() -> argparse.Namespace:
         "--inputs", default="input/0000",
         help="Directory of synchronized views (at least two). All images are used.",
     )
-    parser.add_argument("--output-dir", default="output/0000")
+    parser.add_argument("--outputs", default="output/0000")
     parser.add_argument("--checkpoint", default="ckpt/fmmr.pth")
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--seed", type=int, default=42)
@@ -57,7 +57,7 @@ def main() -> None:
         dino_weights=dino_weights, device=device,
     )
     args: Dict[str, Any] = {
-        "output_dir": str(repo_path(cli.output_dir)),
+        "output_dir": str(repo_path(cli.outputs)),
         "checkpoint": cli.checkpoint,
         "smpl_model_path": str(smpl_model_path),
         "device": cli.device,

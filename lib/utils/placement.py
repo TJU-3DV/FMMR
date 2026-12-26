@@ -139,6 +139,7 @@ def refine_scene_placement(pipeline, images, result):
     prototypes = np.stack(prototypes)
     index = inverse.reshape(views, height, width).cpu().numpy()
     voxel_labels = labels.cpu().numpy()
+    result["scene_human_masks"] = voxel_labels[index] > 0
     human = encoder.human_masks[0, :, 0].float().cpu().numpy()
     c2w = encoder.pred_context_pose["extrinsic"][0].float().cpu().numpy()
     intrinsic = encoder.pred_context_pose["intrinsic"][0].float().cpu().numpy().copy()

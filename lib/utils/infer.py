@@ -11,6 +11,7 @@ import torch
 from lib.datasets.images import load_and_preprocess_images
 from lib.network.fmmr import FMMRPipeline
 from lib.utils.geometry import colors_from_input_images
+from lib.utils.scene import save_scene_preview
 from lib.utils.io import (
     save_parameters,
     save_smpl_reprojections,
@@ -108,6 +109,11 @@ def infer_scene(
     smpl_reprojections = save_smpl_reprojections(
         output_dir, images.float(), paths, prediction, c2w, intrinsic_pixel,
         faces, args["reprojection_overlay_alpha"],
+    )
+    save_scene_preview(
+        output_dir / "scene.png", images[0], encoder.depth_dict,
+        result.get("scene_human_masks"), prediction["joints_world"][:, 0],
+        np.stack(world_meshes), faces,
     )
     metadata = {
         "images": [path.name for path in paths],
