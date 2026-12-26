@@ -34,9 +34,20 @@ class FMMRPipeline(nn.Module):
         decoder_config["smpl_model_path"] = str(smpl_model_path)
         self.decoder = VariablePointSMPLDecoder(MultiFeatureDecoderConfig(**decoder_config))
 
+    @staticmethod
+    def check_resources(checkpoint: Path, smpl_dir: Path, dino: Path) -> None:
+        romp_dir = Path(__file__).resolve().parents[2] / "ckpt" / "romp"
+        required = (checkpoint, dino, smpl_dir / "SMPL_NEUTRAL.pkl",
+                    romp_dir / "ROMP.pkl", romp_dir / "SMPL_NEUTRAL.pth")
+        missing = [str(path) for path in required if not path.is_file()]
+        if missing:
+            raise FileNotFoundError(
+                "Missing model files. See README.md for setup.\n  " + "\n  ".join(missing)
+            )
+
     @classmethod
     def from_pretrained(
-        cls, checkpoint: str | Path = "ckpt/fmmr_pipeline.pth", *,
+        cls, checkpoint: str | Path = "ckpt/fmmr.pth", *,
         smpl_model_path: str | Path = "ckpt/smpl/models",
         dino_weights: str | Path = (
             "ckpt/dinov3/dinov3_vits16_pretrain_lvd1689m-08c60483.pth"
@@ -53,16 +64,12 @@ class FMMRPipeline(nn.Module):
         checkpoint_path = resolve(checkpoint)
         smpl_path = resolve(smpl_model_path)
         dino_path = resolve(dino_weights)
-        if not smpl_path.is_dir():
-            raise FileNotFoundError(smpl_path)
-        for path in [checkpoint_path, dino_path]:
-            if not path.is_file():
-                raise FileNotFoundError(path)
+        cls.check_resources(checkpoint_path, smpl_path, dino_path)
         bundle = torch.load(
             str(checkpoint_path), map_location="cpu", mmap=True, weights_only=True,
         )
-        if bundle.get("format") != "fmmr_pipeline_v1":
-            raise ValueError("Expected a fmmr_pipeline_v1 merged checkpoint")
+        if bundle.get("format") != "fmmr_v1":
+            raise ValueError("Expected a fmmr_v1 merged checkpoint")
         model = cls(bundle["metadata"], smpl_path)
         missing, unexpected = model.load_state_dict(bundle["state_dict"], strict=False)
         missing = [key for key in missing if not key.startswith("decoder.body_model.")]
@@ -80,26 +87,39 @@ class FMMRPipeline(nn.Module):
         """RGB [1,V,3,H,W], float [0,1] -> world-space SMPL and diagnostics.
 
         Images must already be on the pipeline device. Camera/geometry and
-        grouping behavior match the original three-stage inference path.
+        grouping can optionally refine the original three-stage inference path.
         """
-        from lib.utils.clustering import expand_scene_instances, infer_semantic_instances
+        from lib.utils.clustering import (
+            expand_scene_instances, infer_semantic_instances, recover_scene_instances,
+        )
         from lib.utils.features import extract_scene_semantics
         from lib.utils.person import build_person_inputs
 
         if images.ndim != 5 or images.shape[0] != 1 or images.shape[2] != 3:
             raise ValueError(f"Expected images [1,V,3,H,W], got {tuple(images.shape)}")
-        with torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16):
-            encoder, _ = self.human(
-                images.float(), global_step=self.pipeline_step, render_output=False,
+        if args.get("refine_semantics", False):
+            from lib.utils.reprojection_refinement import refine_scene_semantics
+            encoder, embedding, visible, romp_feature, dino_feature, projection = (
+                refine_scene_semantics(self, images, args)
             )
-        embedding, visible, romp_feature, dino_feature, projection = extract_scene_semantics(
-            encoder, images.float(), self.semantic_fusion,
-            self.romp, self.dino, self.semantic_args,
-        )
+        else:
+            with torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16):
+                encoder, _ = self.human(
+                    images.float(), global_step=self.pipeline_step, render_output=False,
+                )
+            embedding, visible, romp_feature, dino_feature, projection = extract_scene_semantics(
+                encoder, images.float(), self.semantic_fusion,
+                self.romp, self.dino, self.semantic_args,
+            )
         _, raw_labels, clustering = infer_semantic_instances(encoder, embedding, visible, args)
         selections, person_labels, expansion = expand_scene_instances(
             encoder, raw_labels, visible, args,
         )
+        if args.get("recover_semantic_points", False):
+            selections, recovery = recover_scene_instances(
+                encoder, raw_labels, embedding, visible, selections, person_labels, args,
+            )
+            expansion.update(recovery)
         persons, retained_labels = [], []
         spatial_args = Namespace(**args)
         for selection, person_label in zip(selections, person_labels):
@@ -116,6 +136,7 @@ class FMMRPipeline(nn.Module):
             prediction = self.decoder(persons)
         return {
             "encoder": encoder, "prediction": prediction,
+            "semantic_embedding": embedding,
             "raw_labels": raw_labels, "selections": selections,
             "person_labels": person_labels, "retained_labels": retained_labels,
             "projection": projection, "clustering": clustering, "expansion": expansion,

@@ -11,47 +11,45 @@ import argparse
 import os
 from typing import Any, Dict
 
-import torch
-
-from lib.datasets.images import collect_images
-from lib.network.fmmr import FMMRPipeline
-from lib.utils.checkpoint import REPO_ROOT, repo_path
-from lib.utils.infer import infer_scene
-
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--inputs", default="input/logo")
-    parser.add_argument("--output-dir", default="output/egohumans_logo")
-    parser.add_argument("--checkpoint", default="ckpt/fmmr_pipeline.pth")
-    parser.add_argument("--smpl-model-path", default="ckpt/smpl/models")
     parser.add_argument(
-        "--dino-weights",
-        default="ckpt/dinov3/dinov3_vits16_pretrain_lvd1689m-08c60483.pth",
+        "--inputs", default="input/0000",
+        help="Directory of synchronized views (at least two). All images are used.",
     )
-    parser.add_argument("--device", default="cuda:2")
-    parser.add_argument("--min-views", type=int, default=2)
-    parser.add_argument("--max-views", type=int, default=6)
-    parser.add_argument("--max-persons", type=int, default=8)
+    parser.add_argument("--output-dir", default="output/0000")
+    parser.add_argument("--checkpoint", default="ckpt/fmmr.pth")
+    parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--seed", type=int, default=42)
     return parser.parse_args()
 
 
 def main() -> None:
     cli = parse_args()
+    import torch
+
+    from lib.datasets.images import collect_images
+    from lib.network.fmmr import FMMRPipeline
+    from lib.utils.checkpoint import REPO_ROOT, repo_path
+    from lib.utils.infer import infer_scene
+
     os.chdir(REPO_ROOT)
-    paths = collect_images([cli.inputs])
     checkpoint = repo_path(cli.checkpoint)
-    dino_weights = repo_path(cli.dino_weights)
-    for path in [checkpoint, dino_weights]:
-        if not path.is_file():
-            raise FileNotFoundError(path)
-    smpl_model_path = repo_path(cli.smpl_model_path)
-    if not smpl_model_path.exists():
-        raise FileNotFoundError(smpl_model_path)
+    dino_weights = repo_path("ckpt/dinov3/dinov3_vits16_pretrain_lvd1689m-08c60483.pth")
+    smpl_model_path = repo_path("ckpt/smpl/models")
+    try:
+        FMMRPipeline.check_resources(checkpoint, smpl_model_path, dino_weights)
+        paths = collect_images([repo_path(cli.inputs)])
+    except (FileNotFoundError, ValueError) as error:
+        raise SystemExit(str(error)) from None
+    if len(paths) < 2:
+        raise SystemExit(f"Need at least two synchronized images, found {len(paths)}.")
     device = torch.device(cli.device)
     if device.type != "cuda" or not torch.cuda.is_available():
         raise RuntimeError("Inference requires CUDA")
+    if device.index is None:
+        device = torch.device("cuda", torch.cuda.current_device())
     torch.cuda.set_device(device)
     torch.manual_seed(cli.seed)
     pipeline = FMMRPipeline.from_pretrained(
@@ -64,9 +62,6 @@ def main() -> None:
         "smpl_model_path": str(smpl_model_path),
         "device": cli.device,
         "seed": cli.seed,
-        "min_views": cli.min_views,
-        "max_views": cli.max_views,
-        "max_persons": cli.max_persons,
         "human_threshold": 0.50,
         "human_opacity_threshold": 0.01,
         "min_view_support": 2,
@@ -78,6 +73,10 @@ def main() -> None:
         "min_person_points": 100,
         "xyz_cleanup_eps": 0.08,
         "xyz_cleanup_min_samples": 30,
+        "refine_semantics": True,
+        "merge_instance_fragments": True,
+        "recover_semantic_points": True,
+        "refine_placement": True,
         "person_point_count": 8192,
         "expanded_human_conf_threshold": 0.15,
         "expanded_opacity_threshold": 0.01,
@@ -91,7 +90,7 @@ def main() -> None:
         "frame_trim_quantile": 0.95,
         "romp_match_max_distance": 0.25,
         "scene_opacity_threshold": 0.01,
-        "reprojection_overlay_alpha": 0.75,
+        "reprojection_overlay_alpha": 1.0,
     }
     infer_scene(args, pipeline, paths, device)
 

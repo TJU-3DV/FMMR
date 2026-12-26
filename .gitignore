@@ -1,0 +1,8 @@
+/ckpt/
+/input/
+/output/
+__pycache__/
+*.pyc
+*.pth
+*.pt
+*.pkl

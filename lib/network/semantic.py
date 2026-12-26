@@ -1,4 +1,5 @@
 """Semantic instance embedding fusion and frozen appearance backbones."""
+import sys
 from argparse import Namespace
 from pathlib import Path
 
@@ -26,6 +27,9 @@ class SemanticEmbeddingFusion(nn.Module):
 
 
 def load_dinov3(args, device):
+    vendor = str(Path(__file__).resolve().parents[2] / "third_party" / "dinov3")
+    if vendor not in sys.path:
+        sys.path.insert(0, vendor)
     from dinov3.hub import backbones
     builder = getattr(backbones, args.dino_model)
     model = builder(pretrained=True, weights=args.dino_weights).to(device).eval()

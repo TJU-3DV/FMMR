@@ -91,7 +91,7 @@ def save_parameters(
     )
     for key in (
         "romp_init_rotation_matrices", "delta_rotation_matrices",
-        "translation_residual",
+        "translation_residual", "placement_delta",
     ):
         if key in prediction:
             values[key] = prediction[key][:, 0].float().cpu().numpy()
@@ -112,8 +112,22 @@ def _clip_near_plane(triangle: np.ndarray, near: float) -> List[np.ndarray]:
             for i in range(1, len(polygon) - 1)]
 
 
+def _vertex_lighting(camera: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """Area-weighted smooth normals with a camera-relative upper-left light."""
+    a, b, c = camera[faces].transpose(1, 0, 2)
+    face_normals = np.cross(b - a, c - a)
+    face_normals[~np.isfinite(face_normals).all(axis=1)] = 0
+    normals = np.zeros_like(camera)
+    for corner in faces.T:
+        np.add.at(normals, corner, face_normals)
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    light = np.array([-0.35, -0.45, -0.82])
+    light /= np.linalg.norm(light)
+    return 0.38 + 0.72 * np.maximum(normals @ light, 0.0)
+
+
 def _rasterize_triangle(
-    uv: np.ndarray, depth: np.ndarray, color: Sequence[int],
+    uv: np.ndarray, depth: np.ndarray, intensity: np.ndarray, color: np.ndarray,
     pixels: np.ndarray, z_buffer: np.ndarray,
 ) -> None:
     """Fill pixel centers using perspective-correct camera depth, in-place."""
@@ -141,7 +155,14 @@ def _rasterize_triangle(
     current_depth = z_buffer[y_min:y_max + 1, x_min:x_max + 1]
     visible = inside & (triangle_depth < current_depth)
     current_depth[visible] = triangle_depth[visible]
-    pixels[y_min:y_max + 1, x_min:x_max + 1][visible] = color
+    if not visible.any():
+        return
+    # Perspective-correct Gouraud shading, using the same weights as depth.
+    i0, i1, i2 = intensity / depth
+    shade = (w0[visible] * i0 + w1[visible] * i1 + w2[visible] * i2) * triangle_depth[visible]
+    pixels[y_min:y_max + 1, x_min:x_max + 1][visible] = np.clip(
+        np.rint(shade[:, None] * color), 0, 255
+    ).astype(np.uint8)
 
 
 def _render_smpl_meshes(
@@ -160,7 +181,9 @@ def _render_smpl_meshes(
     faces = np.asarray(faces, dtype=np.int64).reshape(-1, 3)
     for person_index, person_vertices in enumerate(vertices):
         camera = person_vertices @ world_to_camera[:3, :3].T + world_to_camera[:3, 3]
-        color = _SMPL_COLORS_RGB[person_index % len(_SMPL_COLORS_RGB)]
+        color = np.asarray(_SMPL_COLORS_RGB[person_index % len(_SMPL_COLORS_RGB)])
+        # Carry lighting through near-plane clipping alongside camera coordinates.
+        camera = np.column_stack((camera, _vertex_lighting(camera, faces)))
         for face in faces:
             triangle = camera[face]
             if not np.isfinite(triangle).all():
@@ -169,9 +192,9 @@ def _render_smpl_meshes(
                 _clip_near_plane(triangle, 1e-6)
             )
             for clipped in triangles:
-                projected = clipped @ intrinsic_pixel.T
+                projected = clipped[:, :3] @ intrinsic_pixel.T
                 uv = projected[:, :2] / projected[:, 2:3]
-                _rasterize_triangle(uv, clipped[:, 2], color, pixels, z_buffer)
+                _rasterize_triangle(uv, clipped[:, 2], clipped[:, 3], color, pixels, z_buffer)
     return pixels, np.isfinite(z_buffer)
 
 
@@ -193,12 +216,16 @@ def save_smpl_reprojections(
             .permute(1, 2, 0).cpu().numpy() * 255.0
         ).round().astype(np.uint8)
         mesh_rgb, mask = _render_smpl_meshes(
-            vertices, faces, c2w[view], intrinsic_pixel[view], rgb.shape[:2]
+            vertices, faces, c2w[view], np.diag([2., 2., 1.]) @ intrinsic_pixel[view],
+            (2 * rgb.shape[0], 2 * rgb.shape[1]),
         )
-        overlay = rgb.copy()
-        overlay[mask] = np.rint(
-            (1.0 - overlay_alpha) * rgb[mask] + overlay_alpha * mesh_rgb[mask]
-        ).astype(np.uint8)
+        # Resolve 2x supersampling over the original RGB background.
+        size = (rgb.shape[1], rgb.shape[0])
+        coverage = cv2.resize(mask.astype(np.float32), size, interpolation=cv2.INTER_AREA)
+        shaded = cv2.resize(mesh_rgb.astype(np.float32), size, interpolation=cv2.INTER_AREA)
+        overlay = np.rint(
+            rgb * (1.0 - overlay_alpha * coverage[..., None]) + overlay_alpha * shaded
+        ).clip(0, 255).astype(np.uint8)
         stem = paths[view].stem.replace(" ", "_")
         overlay_path = reprojection_dir / f"view_{view:02d}_{stem}_overlay.png"
         if not cv2.imwrite(str(overlay_path), cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR)):

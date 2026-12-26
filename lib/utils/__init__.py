@@ -1,10 +1,4 @@
-from .checkpoint import (
-    checkpoint_reference_matches,
-    decoder_checkpoint_architecture,
-    load_mainline_stack,
-    load_multifeature_decoder,
-    repo_path,
-)
+from .checkpoint import repo_path
 from .clustering import colour_instances, expand_scene_instances, infer_semantic_instances
 from .features import (
     extract_dino_features,
@@ -34,18 +28,14 @@ from .person import (
 __all__ = [
     "adaptive_voxel_representatives",
     "build_person_inputs",
-    "checkpoint_reference_matches",
     "colour_instances",
     "colors_from_input_images",
     "expand_scene_instances",
-    "decoder_checkpoint_architecture",
     "extract_dino_features",
     "extract_romp_features",
     "extract_scene_semantics",
     "infer_scene",
     "infer_semantic_instances",
-    "load_mainline_stack",
-    "load_multifeature_decoder",
     "pixel_to_feature_grid",
     "project_visible_points",
     "repo_path",

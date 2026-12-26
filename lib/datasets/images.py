@@ -2,8 +2,6 @@
 from pathlib import Path
 from typing import List, Sequence
 
-import numpy as np
-
 from vggt.utils.load_fn import load_and_preprocess_images
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
@@ -26,10 +24,3 @@ def collect_images(inputs: Sequence[str]) -> List[Path]:
     if not unique:
         raise ValueError("No supported image files were found")
     return unique
-
-
-def select_views(paths: Sequence[Path], max_views: int) -> List[Path]:
-    if max_views <= 0 or len(paths) <= max_views:
-        return list(paths)
-    indices = np.linspace(0, len(paths) - 1, max_views, dtype=np.int64)
-    return [paths[int(index)] for index in indices]
